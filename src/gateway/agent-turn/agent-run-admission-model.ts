@@ -1,17 +1,43 @@
 import { ErrorCodes, errorShape } from "../../../packages/gateway-protocol/src/index.js";
 import {
   hasLegacyAutoFallbackWithoutOrigin,
+  resolveAutoFallbackPrimaryProbe,
   hasSessionAutoModelFallbackProvenance,
 } from "../../agents/agent-scope.js";
+import { resolveAgentCommandChannelModel } from "../../agents/command/model-ref.js";
+import { DEFAULT_PROVIDER } from "../../agents/defaults.js";
 import { resolveModelFallbackAvailability } from "../../agents/model-selection-config.js";
 import {
   NO_MODEL_CONFIGURED_MESSAGE,
   resolvePersistedOverrideModelRef,
 } from "../../agents/model-selection.js";
 import { resolveProviderIdForAuth } from "../../agents/provider-auth-aliases.js";
+import { resolveSessionConfiguredDefault } from "../../agents/session-model-ref.js";
 import { resolveEffectiveAgentRuntime } from "../../agents/thinking-runtime.js";
-import { resolveGatewaySessionTurnModelRef } from "../session-utils-store-lineage.js";
+import { INTERNAL_MESSAGE_CHANNEL } from "../../utils/message-channel.js";
+import { resolveGatewaySessionTurnModelSelection } from "../session-utils-store-lineage.js";
 import type { PrepareAgentRunDispatchParams } from "./agent-run-admission-types.js";
+
+export function resolveAgentTurnModelChannelContext(params: {
+  delivery?: PrepareAgentRunDispatchParams["delivery"];
+  groupId?: string;
+  groupChannel?: string;
+  request: Pick<PrepareAgentRunDispatchParams["request"], "to">;
+  resolvedSessionKey?: string;
+}) {
+  const messageChannel = params.delivery?.originMessageChannel;
+  return {
+    messageChannel,
+    groupId: params.groupId,
+    groupChannel: params.groupChannel,
+    // A WebChat continuation addresses its own session, as chat.send does.
+    currentChannelId:
+      messageChannel === INTERNAL_MESSAGE_CHANNEL &&
+      params.request.to?.trim() === params.resolvedSessionKey
+        ? params.resolvedSessionKey
+        : undefined,
+  };
+}
 
 /** Resolves the run's model; with none configured, rejects the request and returns undefined. */
 export async function resolveAgentRunAdmissionModel(
@@ -26,10 +52,11 @@ export async function resolveAgentRunAdmissionModel(
     | "modelOverride"
     | "allowModelOverride"
     | "lifecycleStorePath"
-  > & {
-    request: Pick<PrepareAgentRunDispatchParams["request"], "thinking">;
-    io: Pick<PrepareAgentRunDispatchParams["io"], "emitAcceptance">;
-  },
+  > &
+    Partial<Pick<PrepareAgentRunDispatchParams, "delivery" | "groupId" | "groupChannel">> & {
+      request: Pick<PrepareAgentRunDispatchParams["request"], "thinking" | "to">;
+      io: Pick<PrepareAgentRunDispatchParams["io"], "emitAcceptance">;
+    },
 ) {
   const effectiveProviderOverride = params.providerOverride;
   const effectiveModelOverride = params.modelOverride;
@@ -40,7 +67,7 @@ export async function resolveAgentRunAdmissionModel(
   const sessionModel =
     effectiveProviderOverride?.trim() && effectiveModelOverride?.trim()
       ? undefined
-      : await resolveGatewaySessionTurnModelRef({
+      : await resolveGatewaySessionTurnModelSelection({
           cfg: runtimeConfig,
           agentId: params.activeSessionAgentId,
           sessionKey: params.resolvedSessionKey,
@@ -64,23 +91,55 @@ export async function resolveAgentRunAdmissionModel(
     ]);
     return undefined;
   }
-  const resolvedRuntime = {
+  const entry = params.sessionEntry;
+  const requestOverride = Boolean(effectiveProviderOverride || effectiveModelOverride);
+  const resolveRuntime = (ref: { provider: string; model: string }) => ({
+    provider: ref.provider,
+    model: ref.model,
     harness: resolveEffectiveAgentRuntime({
       cfg: runtimeConfig,
-      provider: activeModel.provider,
-      modelId: activeModel.model,
+      provider: ref.provider,
+      modelId: ref.model,
       agentId: params.activeSessionAgentId,
       sessionKey: params.resolvedSessionKey,
-      sessionEntry: params.sessionEntry,
+      sessionEntry: entry,
     }),
-    provider: activeModel.provider,
-    model: activeModel.model,
-  };
+  });
+  const resolvedRuntime = resolveRuntime(activeModel);
+  let listingRuntime = resolvedRuntime;
+  if (!requestOverride && !entry?.modelSelectionLocked && entry?.modelOverrideFallbackOriginModel) {
+    const configured = resolveSessionConfiguredDefault(runtimeConfig, params.activeSessionAgentId);
+    const messageChannel = params.delivery?.originMessageChannel;
+    const channel = resolveAgentCommandChannelModel(
+      {
+        cfg: runtimeConfig,
+        sessionAgentId: params.activeSessionAgentId,
+        runContext: resolveAgentTurnModelChannelContext(params),
+        opts: { channel: messageChannel ? params.delivery?.resolvedChannel : undefined },
+      },
+      entry,
+      configured?.provider ?? DEFAULT_PROVIDER,
+    );
+    const primary = channel ?? configured;
+    const probe =
+      primary &&
+      resolveAutoFallbackPrimaryProbe({
+        entry,
+        sessionKey: params.resolvedSessionKey,
+        primaryProvider: primary.provider,
+        primaryModel: primary.model,
+      });
+    if (probe) {
+      listingRuntime = resolveRuntime(probe);
+    }
+  }
   return {
     resolvedRuntime,
+    listingRuntime,
     hasModelFallbacks: () => {
-      const entry = params.sessionEntry;
-      const requestOverride = Boolean(effectiveProviderOverride || effectiveModelOverride);
+      const ownOverride =
+        sessionModel?.storedOverrideSource === "session" &&
+        !hasLegacyAutoFallbackWithoutOrigin(entry);
       return (
         resolveModelFallbackAvailability({
           cfg: runtimeConfig,
@@ -88,17 +147,14 @@ export async function resolveAgentRunAdmissionModel(
           sessionKey: params.resolvedSessionKey,
           selectedModel: activeModel,
           hasSessionModelOverride:
-            requestOverride ||
-            (entry?.modelOverrideSource !== "default" &&
-              Boolean(entry?.modelOverride || entry?.providerOverride) &&
-              !hasLegacyAutoFallbackWithoutOrigin(entry)),
+            requestOverride || ownOverride || sessionModel?.storedOverrideSource === "parent",
           modelOverrideSource: requestOverride
             ? "user"
-            : entry?.modelOverrideSource === "default"
-              ? undefined
-              : entry?.modelOverrideSource,
+            : ownOverride && entry?.modelOverrideSource !== "default"
+              ? entry?.modelOverrideSource
+              : undefined,
           hasAutoFallbackProvenance:
-            !requestOverride && hasSessionAutoModelFallbackProvenance(entry),
+            !requestOverride && ownOverride && hasSessionAutoModelFallbackProvenance(entry),
           modelSelectionLocked: entry?.modelSelectionLocked,
           subagentSpawnLineage: (entry?.spawnDepth ?? 0) > 0,
         }).kind === "active"

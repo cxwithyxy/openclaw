@@ -19,12 +19,17 @@ afterEach(async () => {
 const parentKey = "agent:main:dashboard:inherit-parent";
 const childKey = "agent:main:dashboard:inherit-child";
 
-async function admit(request: { provider?: string; model?: string } = {}) {
+async function admit(
+  request: { provider?: string; model?: string } = {},
+  overrides: Partial<SessionEntry> = {},
+) {
   state = await createOpenClawTestState({ label: "agent-admission-model" });
   const cfg: OpenClawConfig = {
     agents: {
       ownership: "explicit",
-      entries: { main: { model: "clawrouter/anthropic/claude-opus-5-5" } },
+      entries: {
+        main: { model: { primary: "catalog/configured", fallbacks: ["catalog/alternate"] } },
+      },
       defaults: { workspace: state.workspaceDir },
     },
     plugins: { enabled: false },
@@ -47,6 +52,7 @@ async function admit(request: { provider?: string; model?: string } = {}) {
     sessionId: "inherit-child",
     updatedAt: 1,
     parentSessionKey: parentKey,
+    ...overrides,
   };
   await replaceSessionEntry(
     { agentId: "main", sessionKey: childKey, env: state.env },
@@ -77,6 +83,7 @@ it("admits an agent run on the model the session inherits from its parent", asyn
     model: "claude-opus-5-5",
   });
   expect(admission?.providerFacts.providerId).toBe("anthropic");
+  expect(admission?.hasModelFallbacks()).toBe(false);
 });
 
 it("admits a request naming provider and model without reading the parent session", async () => {
@@ -89,4 +96,18 @@ it("admits a request naming provider and model without reading the parent sessio
     provider: "clawrouter",
     model: "openai/gpt-6-astra",
   });
+});
+
+it("waits for the configured primary when a session using its fallback can probe for recovery", async () => {
+  const admission = await admit(
+    {},
+    {
+      providerOverride: "catalog",
+      modelOverride: "alternate",
+      modelOverrideSource: "auto",
+      modelOverrideFallbackOriginProvider: "catalog",
+      modelOverrideFallbackOriginModel: "configured",
+    },
+  );
+  expect(admission?.listingRuntime).toMatchObject({ provider: "catalog", model: "configured" });
 });

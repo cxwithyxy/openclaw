@@ -360,13 +360,19 @@ export async function runEmbeddedAgentAttempt(params: RunEmbeddedAgentAttemptPar
           });
           fallbackTrajectoryRecorder?.recordEvent("model.fallback_step", step);
         },
-        runCandidate: async (providerOverride, modelOverride, runOptions) => {
+        runCandidate: async (candidateProvider, candidateModel, runOptions) => {
+          const providerOverride = runOptions.resolvedModelSelection?.provider ?? candidateProvider;
+          const modelOverride = runOptions.resolvedModelSelection?.modelId ?? candidateModel;
+          const listingTimeout = params.opts.modelListingTimeout;
+          if (
+            listingTimeout?.provider === providerOverride &&
+            listingTimeout.model === modelOverride
+          ) {
+            throw listingTimeout;
+          }
           const changedCandidate =
             providerOverride !== params.modelSelection.provider ||
             modelOverride !== params.modelSelection.model;
-          if (!changedCandidate && params.modelSelection.primaryListingTimeout) {
-            throw params.modelSelection.primaryListingTimeout;
-          }
           const candidateAccounting = compactionAccounting.beginCandidate();
           maintenanceProfiles = undefined;
           attemptMediaTaskIds = getGeneratedMediaTaskIdsForSessionKey(sessionKey, sessionAgentId);

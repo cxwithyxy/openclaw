@@ -34,7 +34,7 @@ import {
 } from "../../sessions/session-controller.rpc-sources.js";
 import { withCurrentUserTurnInput } from "../../sessions/user-turn-transcript-runtime-context.js";
 import { createDeferredCore } from "../../shared/deferred.js";
-import { INTERNAL_MESSAGE_CHANNEL, isOperatorUiClient } from "../../utils/message-channel.js";
+import { isOperatorUiClient } from "../../utils/message-channel.js";
 import { discardPreparedInboundMedia } from "../chat-attachments.js";
 import { ADMIN_SCOPE } from "../operator-scopes.js";
 import { createAgentRunModelSelectionHandler } from "../server-methods/agent-run-model-selection.js";
@@ -47,6 +47,7 @@ import { prepareGatewaySkillAuthoring } from "../skill-library-authoring.js";
 import { captureGatewayUiCommandTarget } from "../ui-command-target.js";
 import { yieldAfterAgentAcceptedAck } from "./agent-handler-helpers.js";
 import { captureAgentJobSession } from "./agent-job.js";
+import { resolveAgentTurnModelChannelContext } from "./agent-run-admission-model.js";
 import { createAgentRunDiagnostics } from "./agent-run-diagnostics.js";
 import { withAgentRunDispatchExecutionIdentity } from "./agent-run-dispatch-execution-identity.js";
 import { prepareAgentRunExecutionIdentityFacts } from "./agent-run-execution-lineage.js";
@@ -357,20 +358,11 @@ async function executeAgentRun(
         const { runtimePluginToolGrant, pluginSubagentToolsAllow } =
           resolveGatewayPluginSubagentToolPolicy(params.client);
         const runContext = {
-          messageChannel: params.delivery.originMessageChannel,
+          ...resolveAgentTurnModelChannelContext(params),
           accountId: params.delivery.resolvedAccountId,
-          groupId: params.groupId,
-          groupChannel: params.groupChannel,
           groupSpace: params.groupSpace,
           currentThreadTs:
             prepared.resolvedThreadId != null ? String(prepared.resolvedThreadId) : undefined,
-          // A WebChat continuation addresses its own session, as chat.send does; keep that source
-          // so session-only delivery does not read as a target-less turn.
-          currentChannelId:
-            params.delivery.originMessageChannel === INTERNAL_MESSAGE_CHANNEL &&
-            params.request.to?.trim() === params.resolvedSessionKey
-              ? params.resolvedSessionKey
-              : undefined,
         };
         setChannelSourceTurnId(
           runContext,

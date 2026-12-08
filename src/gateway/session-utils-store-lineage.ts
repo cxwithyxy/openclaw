@@ -120,14 +120,14 @@ export async function prepareGatewaySessionEntryReader(params: {
  * The model a turn admitted for this session starts on: the session's own pick, else its
  * parent's, else the configured default. Native harness ownership is applied by the run.
  */
-export async function resolveGatewaySessionTurnModelRef(params: {
+export async function resolveGatewaySessionTurnModelSelection(params: {
   cfg: OpenClawConfig;
   agentId: string;
   sessionKey?: string;
   entry?: SessionEntry;
-}): Promise<{ provider: string; model: string } | undefined> {
+}) {
   const { cfg, agentId, sessionKey, entry } = params;
-  const selected = resolveSessionSelectedModelRef({
+  return resolveSessionSelectedModelRef({
     cfg,
     agentId,
     sessionKey,
@@ -139,5 +139,11 @@ export async function resolveGatewaySessionTurnModelRef(params: {
     },
     preparedRuntimeOwnership: null,
   });
+}
+
+export async function resolveGatewaySessionTurnModelRef(
+  params: Parameters<typeof resolveGatewaySessionTurnModelSelection>[0],
+) {
+  const selected = await resolveGatewaySessionTurnModelSelection(params);
   return selected && { provider: selected.provider, model: selected.model };
 }

@@ -81,7 +81,10 @@ export type PreparedReplyDispatchLoadParams = {
   modelListing?: {
     provider: string;
     model: string;
-    waitForPublication: (publication: Promise<void>) => Promise<void | "use-fallback">;
+    waitForPublication: (
+      publication: Promise<void>,
+      hasModelResolveHook: boolean,
+    ) => Promise<void | "select-candidate">;
   };
   /** Transfers the captured generation to a request preparing execution from these facts. */
   onRuntimeLease?: (lease: PreparedModelRuntimeLease) => void;
@@ -225,7 +228,13 @@ export class PreparedReplyDispatchPublicationOwner {
             changed.resolve(),
           );
           try {
-            if ((await modelListing.waitForPublication(changed.promise)) !== "use-fallback") {
+            const hasModelResolveHook = runtime.pluginGeneration.pluginRegistry.typedHooks.some(
+              (hook) => hook.hookName === "before_model_resolve",
+            );
+            if (
+              (await modelListing.waitForPublication(changed.promise, hasModelResolveHook)) !==
+              "select-candidate"
+            ) {
               continue;
             }
           } finally {

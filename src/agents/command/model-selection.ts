@@ -6,7 +6,6 @@ import {
   type ThinkLevel,
 } from "../../auto-reply/thinking.js";
 import { formatThinkingLevelClampNotice } from "../../auto-reply/thinking.shared.js";
-import { resolveChannelModelOverride } from "../../channels/model-overrides.js";
 import { hasSessionAutoModelSelection } from "../../config/sessions/model-override-provenance.js";
 import { resolveSessionStorePathCore } from "../../config/sessions/paths.js";
 import { readSessionEntryReadOnlyInWorker } from "../../config/sessions/session-entry-read-runtime.js";
@@ -28,11 +27,6 @@ import {
   resolveDirectStoredModelOverride,
   resolveStoredModelOverrideCoreAsync,
 } from "../../sessions/stored-model-overrides.js";
-import {
-  sessionDeliveryChannel,
-  sessionDeliveryOrigin,
-} from "../../utils/delivery-context.read.js";
-import { isDeliverableMessageChannel } from "../../utils/message-channel.js";
 import {
   assertAdmittedRunOperatorAuthority,
   assertOperatorModelAllowed,
@@ -83,6 +77,7 @@ import {
   normalizeAgentCommandModelRef,
   normalizeExplicitOverrideInput,
   parseAgentCommandModelRef,
+  resolveAgentCommandChannelModel,
 } from "./model-ref.js";
 import { prepareCommandModelCatalog } from "./model-selection-catalog.js";
 import type { AgentAttemptResult } from "./runtime-loaders.js";
@@ -319,40 +314,9 @@ export async function resolveEmbeddedModelSelection(params: {
   const storedModelOverrideRouteResolution = effectiveStoredOverride?.routeResolution;
   const hasStoredAutomaticSelection =
     effectiveStoredOverride?.source === "session" && hasSessionAutoModelSelection(sessionEntry);
-  const currentRunModelChannel = [
-    params.runContext.messageChannel,
-    params.opts.replyChannel,
-    params.opts.channel,
-  ].find((channel): channel is string => Boolean(channel && isDeliverableMessageChannel(channel)));
-  const channelOverrideGroupId = currentRunModelChannel
-    ? (params.runContext.groupId ?? sessionEntry?.groupId ?? params.runContext.currentChannelId)
-    : (sessionEntry?.groupId ?? params.runContext.groupId ?? params.runContext.currentChannelId);
-  const channelModelOverride =
-    params.cfg.channels?.modelByChannel && !hasExplicitRunOverride
-      ? resolveChannelModelOverride({
-          cfg: params.cfg,
-          channel: currentRunModelChannel ?? sessionDeliveryChannel(sessionEntry),
-          groupId: channelOverrideGroupId,
-          groupChatType: sessionEntry?.chatType ?? sessionDeliveryOrigin(sessionEntry)?.chatType,
-          groupChannel: params.runContext.groupChannel ?? sessionEntry?.groupChannel,
-          groupSubject: sessionEntry?.subject,
-          parentSessionKey: sessionEntry?.parentSessionKey ?? params.sessionKey,
-          directUserIds: [
-            sessionDeliveryOrigin(sessionEntry)?.nativeDirectUserId,
-            sessionDeliveryOrigin(sessionEntry)?.from,
-            sessionDeliveryOrigin(sessionEntry)?.to,
-          ],
-        })
-      : null;
-  const normalizedChannelOverride = channelModelOverride
-    ? parseAgentCommandModelRef(
-        params.cfg,
-        params.sessionAgentId,
-        channelModelOverride.model,
-        defaultProvider,
-        params.modelManifestContext,
-      )
-    : null;
+  const normalizedChannelOverride = hasExplicitRunOverride
+    ? null
+    : resolveAgentCommandChannelModel(params, sessionEntry, defaultProvider);
   const primaryProvider = normalizedChannelOverride?.provider ?? defaultProvider;
   const primaryModel = normalizedChannelOverride?.model ?? defaultModel;
   const hasEffectiveStoredOverride = Boolean(storedProviderOverride || storedModelOverride);
@@ -679,9 +643,7 @@ export async function resolveEmbeddedModelSelection(params: {
   });
   const modelListingTimeout = params.opts.modelListingTimeout;
   const primaryListingTimeout =
-    modelListingTimeout?.provider === provider && modelListingTimeout.model === model
-      ? modelListingTimeout
-      : undefined;
+    modelListingTimeout?.provider === provider && modelListingTimeout.model === model;
   if (!primaryThinking.supported && !primaryListingTimeout) {
     const explicitThink = Boolean(params.thinkOnce || params.thinkOverride);
     const isSubagentSpawnRun = params.isSubagentLane && isSubagentSessionKey(params.sessionKey);
@@ -754,7 +716,6 @@ export async function resolveEmbeddedModelSelection(params: {
     ...(loadDeferredThinkingCatalog ? { loadDeferredThinkingCatalog } : {}),
     immutableThinkLevel,
     effectiveTurnThinkLevel: primaryThinking.requestedLevel,
-    ...(primaryListingTimeout ? { primaryListingTimeout } : {}),
     sessionFile,
   };
 }

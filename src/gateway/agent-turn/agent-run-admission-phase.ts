@@ -112,7 +112,7 @@ export async function prepareAgentRunDispatch(
   if (!admission) {
     return undefined;
   }
-  const { resolvedRuntime, providerFacts, modelSelection } = admission;
+  const { resolvedRuntime, listingRuntime, providerFacts, modelSelection } = admission;
   const { lifecycleStorePath } = modelSelection;
   let timeoutSeconds: number | undefined;
   let preparing = true;
@@ -357,11 +357,11 @@ export async function prepareAgentRunDispatch(
     let catalogWait: ReturnType<typeof createSessionModelCatalogWait> | undefined;
     const publishedRuntime = await loadReplyDispatchRuntime({
       modelListing:
-        resolvedRuntime.harness === "openclaw"
+        listingRuntime.harness === "openclaw"
           ? {
-              provider: resolvedRuntime.provider,
-              model: resolvedRuntime.model,
-              waitForPublication: async (publication) => {
+              provider: listingRuntime.provider,
+              model: listingRuntime.model,
+              waitForPublication: async (publication, hasModelResolveHook) => {
                 catalogWait ??= createSessionModelCatalogWait(
                   [activeRunAbort.controller.signal],
                   "Your turn hasn't started",
@@ -372,21 +372,22 @@ export async function prepareAgentRunDispatch(
                   if (
                     error !== catalogWait.unavailable ||
                     activeRunAbort.controller.signal.aborted ||
-                    !admission.hasModelFallbacks()
+                    (!admission.hasModelFallbacks() &&
+                      (params.sessionEntry?.modelSelectionLocked || !hasModelResolveHook))
                   ) {
                     throw error;
                   }
-                  // Let the normal fallback chain skip this candidate before inference.
+                  // The hook and fallback chain can select another model before inference.
                   modelListingTimeout = new FailoverError(
                     "Timed out waiting for the primary model listing.",
                     {
                       reason: "timeout",
-                      provider: resolvedRuntime.provider,
-                      model: resolvedRuntime.model,
+                      provider: listingRuntime.provider,
+                      model: listingRuntime.model,
                       timeout: { timeoutPhase: "preflight", providerStarted: false },
                     },
                   );
-                  return "use-fallback";
+                  return "select-candidate";
                 }
               },
             }
