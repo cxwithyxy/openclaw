@@ -377,12 +377,15 @@ export async function prepareAgentRunDispatch(
                     throw error;
                   }
                   // Let the normal fallback chain skip this candidate before inference.
-                  modelListingTimeout = new FailoverError(catalogWait.unavailable.message, {
-                    reason: "timeout",
-                    provider: resolvedRuntime.provider,
-                    model: resolvedRuntime.model,
-                    timeout: { timeoutPhase: "preflight", providerStarted: false },
-                  });
+                  modelListingTimeout = new FailoverError(
+                    "Timed out waiting for the primary model listing.",
+                    {
+                      reason: "timeout",
+                      provider: resolvedRuntime.provider,
+                      model: resolvedRuntime.model,
+                      timeout: { timeoutPhase: "preflight", providerStarted: false },
+                    },
+                  );
                   return "use-fallback";
                 }
               },
