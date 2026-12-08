@@ -1,8 +1,7 @@
-import { normalizeProviderId } from "@openclaw/model-catalog-core/provider-id";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { createAbortError, racePromiseWithAbortSignal } from "../infra/abort-signal.js";
 import { createDeferredCore } from "../shared/deferred.js";
-import { findModelInCatalog } from "./model-catalog-lookup.js";
+import { isModelAwaitingFirstListing } from "./model-catalog-lookup.js";
 import { resolvePublishedModelCatalogOwner } from "./prepared-model-catalog-owner.js";
 import { assertPreparedModelRuntimeAdmissionCanWait } from "./prepared-model-runtime-admission.js";
 import { getPreparedModelRuntimePolicyConfigReader } from "./prepared-model-runtime-auth.js";
@@ -212,34 +211,30 @@ export class PreparedReplyDispatchPublicationOwner {
           );
         }
         // Join only the selected provider's first listing, before retaining the turn's facts.
-        if (modelListing) {
-          const snapshot = pendingOwner.snapshot;
-          const provider = normalizeProviderId(modelListing.provider);
-          if (
-            snapshot.modelCatalog.pendingProviders?.includes(provider) &&
-            !pendingOwner.catalogInventory?.providers.has(provider) &&
-            !findModelInCatalog(
-              (snapshot.readFullModelCatalog?.() ?? snapshot.modelCatalog).entries,
-              provider,
-              modelListing.model,
-            )
-          ) {
-            const changed = createDeferredCore();
-            const unsubscribe = registerPreparedModelRuntimePublicationListener(() =>
-              changed.resolve(),
-            );
-            try {
-              if ((await modelListing.waitForPublication(changed.promise)) !== "use-fallback") {
-                continue;
-              }
-            } finally {
-              unsubscribe();
+        const snapshot = pendingOwner.snapshot;
+        if (
+          modelListing &&
+          isModelAwaitingFirstListing(
+            snapshot.readFullModelCatalog?.() ?? snapshot.modelCatalog,
+            modelListing,
+            pendingOwner.catalogInventory?.providers,
+          )
+        ) {
+          const changed = createDeferredCore();
+          const unsubscribe = registerPreparedModelRuntimePublicationListener(() =>
+            changed.resolve(),
+          );
+          try {
+            if ((await modelListing.waitForPublication(changed.promise)) !== "use-fallback") {
+              continue;
             }
+          } finally {
+            unsubscribe();
           }
         }
         // Retain before the projection crosses an await: catalog adoption may retire
         // its publication while the caller is still preparing the first run.
-        const lease = this.host.retainOwner(pendingOwner, pendingOwner.snapshot);
+        const lease = this.host.retainOwner(pendingOwner, snapshot);
         try {
           onRuntimeLease(lease);
           const catalog = readCapturedPreparedModelRuntimeCatalog(lease.snapshot);

@@ -15,9 +15,14 @@ import {
   resolveProviderModelPolicySurface,
 } from "../plugins/provider-model-routes.js";
 import { indexFirstByKey } from "../shared/dedupe-by-key.js";
-import type { ModelCatalogEntry, ModelInputType } from "./model-catalog.types.js";
+import type {
+  ModelCatalogEntry,
+  ModelCatalogSnapshot,
+  ModelInputType,
+} from "./model-catalog.types.js";
 import { modelTransportRoutesMatch } from "./model-compat-catalog.js";
 import { splitTrailingAuthProfile } from "./model-ref-profile.js";
+import type { ModelRef } from "./model-ref-shared.js";
 import { createModelCatalogIdentityKeyResolver } from "./openai-model-routes.js";
 import { canonicalizeProviderModelId } from "./provider-model-route.js";
 
@@ -174,6 +179,20 @@ export function createCapturedModelLookup(
     return undefined;
   }
   return (provider: string, id: string) => byIdentity.get(keyOf({ provider, id }));
+}
+
+/** A missing row needs its first listing only while that provider is actively publishing one. */
+export function isModelAwaitingFirstListing(
+  catalog: ModelCatalogSnapshot,
+  selected: ModelRef,
+  acquiredProviders?: ReadonlyMap<string, unknown>,
+): boolean {
+  const provider = normalizeProviderId(selected.provider);
+  return (
+    catalog.pendingProviders?.includes(provider) === true &&
+    !acquiredProviders?.has(provider) &&
+    !findModelInCatalog(catalog.entries, provider, selected.model)
+  );
 }
 
 /** Prefers canonical identity; the shipped SDK's case-insensitive fallback must be unique. */
